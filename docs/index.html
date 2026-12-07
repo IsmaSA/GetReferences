@@ -78,6 +78,12 @@
                     <input type="checkbox" id="skip-refs" checked>
                     <span>Ignore the reference list at the end</span>
                 </label>
+
+                <label class="check">
+                    <input type="checkbox" id="auto-online" checked>
+                    <span>Suggest full references from Crossref</span>
+                </label>
+                <p class="hint indent">Only author surnames, years and a few keywords are sent, never your file. References in your own list are matched offline.</p>
             </div>
 
             <button id="clear-btn" class="ghost-btn" hidden>Clear everything</button>
@@ -141,7 +147,8 @@
                     </div>
                 </div>
 
-                <p class="list-hint">Click a citation to see its full reference and the sentences where it is cited.</p>
+                <p id="online-status" class="online-status" hidden></p>
+                <p class="list-hint">Click a citation to see the sentences where it is cited.</p>
                 <ol id="ref-list" class="ref-list"></ol>
                 <p id="no-match" class="no-match" hidden>No citations match this filter.</p>
             </div>

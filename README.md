@@ -27,7 +27,7 @@ Everything runs **in your browser**. Files are never uploaded (the optional Cros
 - **Counts, contexts and a year histogram.** Sort A–Z, by number of citations, by year or by order of appearance. Click a citation to see where it is cited. Click a histogram bar to filter to that year.
 - **Full references.**
   - *From your own reference list:* each in-text citation is matched to its entry in the References section, using first author, year, a/b suffix and second author. It flags works **cited but missing from the list** and works **listed but never cited**. This runs offline.
-  - *Suggestions from Crossref:* for citations without a match you can ask for a suggested full reference with a DOI, one at a time or all at once. Only the author surname, year and a few keywords from the citing sentence are sent to `api.crossref.org`, never the document. Suggestions are labelled as unverified.
+  - *Suggestions from Crossref:* citations without a match automatically get a suggested full reference with a DOI, shown right under the citation. You can turn this off in the options. Only the author surname, year and a few keywords from the citing sentence are sent to `api.crossref.org`, never the document. Suggestions are labelled as unverified.
 - **Consistency checks.** Flags the same first author and year written in different ways (*Smith, 2010* vs *Smith et al., 2010*) and odd suffixes (*2021* cited alongside *2021a*, a *b* without an *a*).
 - **Export** the list by copying it, as TXT, or as CSV (citation, first author, year, mentions, documents, first context).
 - Light and dark mode, works on mobile. Remembers your sort and filter settings; press `/` to jump to the list filter.

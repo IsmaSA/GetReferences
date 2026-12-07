@@ -14,7 +14,7 @@
         kwNote: $('keyword-note'), histWrap: $('histogram-wrap'), hist: $('histogram'), histMin: $('hist-min'), histMax: $('hist-max'),
         checks: $('checks'), checksTitle: $('checks-title'), checksList: $('checks-list'),
         filter: $('filter-input'), sort: $('sort-select'), list: $('ref-list'), noMatch: $('no-match'),
-        lookupAll: $('lookup-all-btn'),
+        lookupAll: $('lookup-all-btn'), autoOnline: $('auto-online'), onlineStatus: $('online-status'),
         copy: $('copy-btn'), txt: $('txt-btn'), csv: $('csv-btn'), toast: $('toast'),
     };
 
@@ -170,8 +170,11 @@
         state.uncited = m.uncited;
         els.empty.hidden = true;
         els.results.hidden = false;
+        state.animate = true;
         renderSummary();
         renderList();
+        updateOnlineStatus();
+        autoLookup();
     }
 
     const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
@@ -387,9 +390,11 @@
         return `${au} (${year}). ${title}.${tail ? tail + '.' : ''}`.replace(/\.\./g, '.');
     }
 
-    async function lookup(c) {
+    const scheduleRender = debounce(() => state.result && renderList(), 250);
+
+    async function lookup(c, { quiet = false } = {}) {
         state.online.set(c.key, { status: 'loading' });
-        renderList();
+        if (!quiet) renderList();
         const y = c.year;
         const params = new URLSearchParams({ 'query.author': c.firstAuthor, rows: '12', select: 'DOI,title,author,issued,container-title,volume,issue,page,type' });
         const kw = keywordsFor(c);
@@ -414,36 +419,80 @@
             }).filter(x => x && x.score >= 5).sort((a, b) => b.score - a.score).slice(0, 3);
             state.online.set(c.key, { status: 'done', items: scored });
         } catch (e) {
-            state.online.set(c.key, { status: 'error', message: e.message === 'Failed to fetch' ? 'blocked or offline' : e.message });
+            const blocked = e instanceof TypeError;            // network / CORS / blocked by the page
+            if (blocked) state.onlineBlocked = true;
+            state.online.set(c.key, { status: 'error', message: blocked ? 'cannot connect' : e.message });
         }
-        renderList();
+        if (quiet) scheduleRender(); else renderList();
+        updateOnlineStatus();
     }
 
-    const needsLookup = c => (c.ref.status === 'missing' || c.ref.status === 'nolist') && !(state.online.get(c.key)?.status === 'done');
+    const needsLookup = c => (c.ref.status === 'missing' || c.ref.status === 'nolist') && !state.online.has(c.key);
 
     function updateLookupButton() {
         if (!state.result) return;
         const n = state.result.citations.filter(needsLookup).length;
-        els.lookupAll.hidden = n === 0 && !state.batch;
+        els.lookupAll.hidden = els.autoOnline.checked || (n === 0 && !state.batch);
         els.lookupAll.textContent = state.batch ? `Stop (${state.batch.done}/${state.batch.total})` : `Find ${n} on Crossref`;
         els.lookupAll.title = state.result.hasRefList ? 'Suggest full references for citations missing from your reference list' : 'Suggest full references for all citations from Crossref';
     }
 
-    async function lookupAll() {
-        if (state.batch) { state.batch.stop = true; return; }
-        const todo = state.visible.filter(needsLookup).slice(0, 150);
-        state.batch = { done: 0, total: todo.length, stop: false };
-        for (const c of todo) {
-            if (state.batch.stop) break;
-            await lookup(c);
-            state.batch.done++;
-            updateLookupButton();
-            if (state.online.get(c.key)?.status === 'error') break;
-            await new Promise(r => setTimeout(r, 120));
+    function updateOnlineStatus() {
+        const el = els.onlineStatus;
+        if (!state.result) { el.hidden = true; return; }
+        const suggested = state.result.citations.filter(c => state.online.get(c.key)?.items?.length).length;
+        const fromList = state.result.citations.filter(c => c.ref.status === 'found').length;
+        let html = '';
+        if (state.onlineBlocked) {
+            html = `<span class="os-dot err"></span>Crossref can’t be reached from here. This preview blocks outside connections, or you’re offline. Suggestions work on the published site. <button class="link-btn" id="retry-online">Try again</button>`;
+        } else if (state.batch) {
+            html = `<span class="spin"></span>Suggesting full references from Crossref… ${state.batch.done}/${state.batch.total}`;
+        } else if (suggested || fromList) {
+            const parts = [];
+            if (fromList) parts.push(`${fromList} from your reference list`);
+            if (suggested) parts.push(`${suggested} suggested by Crossref (check before using)`);
+            html = `<span class="os-dot"></span>Full references: ${parts.join(' · ')}`;
         }
+        el.innerHTML = html;
+        el.hidden = !html;
+    }
+
+    async function lookupAll(auto = false) {
+        if (state.batch) { if (!auto) state.batch.stop = true; return; }
+        const todo = (auto ? state.result.citations : state.visible).filter(needsLookup).slice(0, 250);
+        if (!todo.length) return;
+        const batch = state.batch = { done: 0, total: todo.length, stop: false };
+        let next = 0;
+        const worker = async () => {
+            while (!batch.stop && next < todo.length) {
+                await lookup(todo[next++], { quiet: true });
+                batch.done++;
+                updateLookupButton();
+                updateOnlineStatus();
+                if (state.onlineBlocked) batch.stop = true;
+            }
+        };
+        await Promise.all([worker(), worker(), worker()]);     // 3 polite parallel requests
         state.batch = null;
+        // drop "loading" placeholders left by a stopped batch so they can be retried
+        for (const [k, v] of state.online) if (v.status === 'loading') state.online.delete(k);
         updateLookupButton();
-        toast('Crossref lookup finished');
+        updateOnlineStatus();
+        renderList();
+        if (els.autoOnline.checked && !state.onlineBlocked) autoLookup();
+    }
+    const autoLookup = debounce(() => { if (els.autoOnline.checked && state.result && !state.onlineBlocked) lookupAll(true); }, 500);
+
+    /** One-line full reference shown under the citation in the list. */
+    function subLine(c) {
+        if (c.ref.status === 'found') return `<span class="ref-sub">${esc(c.ref.entries[0])}</span>`;
+        if (c.ref.status === 'ambiguous') return `<span class="ref-sub">${esc(c.ref.entries[0])} <em>(+${c.ref.entries.length - 1} other match)</em></span>`;
+        const o = state.online.get(c.key);
+        if (!o) return '';
+        if (o.status === 'loading') return '<span class="ref-sub muted"><span class="spin"></span>Looking up…</span>';
+        if (o.status === 'done' && o.items.length) return `<span class="ref-sub"><span class="src-tag">Suggested</span>${esc(o.items[0].text)}</span>`;
+        if (o.status === 'done') return '<span class="ref-sub muted">No confident match on Crossref</span>';
+        return '';
     }
 
     function renderList() {
@@ -460,6 +509,7 @@
         const kwRe = CiteX.keywordRegex(els.keyword.value);
         const hot = Math.max(3, Math.ceil(Math.max(...state.result.citations.map(c => c.count)) * 0.5));
         const multiFile = state.result.docCount > 1;
+        const animate = state.animate; state.animate = false;
 
         els.list.innerHTML = list.slice(0, 2000).map((c, i) => {
             const cut = c.label.lastIndexOf(', ');
@@ -469,10 +519,10 @@
             const ctx = c.contexts.map(x => `<p class="ctx">${multiFile ? `<span class="ctx-file">${esc(x.file)}</span>` : ''}${highlight(x.sentence, [{ re: citeRe, cls: 'cite' }, { re: kwRe, cls: 'kw' }])}</p>`).join('');
             const more = c.count > c.contexts.length ? `<p class="ctx-more">+ ${c.count - c.contexts.length} more mention${c.count - c.contexts.length > 1 ? 's' : ''}</p>` : '';
             const open = state.open.has(c.key);
-            return `<li class="ref ${open ? 'open' : ''}" data-i="${i}" data-key="${esc(c.key)}" style="animation-delay:${Math.min(i, 20) * 12}ms">
+            return `<li class="ref ${open ? 'open' : ''}" data-i="${i}" data-key="${esc(c.key)}" style="${animate ? `animation-delay:${Math.min(i, 20) * 12}ms` : 'animation:none'}">
                 <div class="ref-row" role="button" tabindex="0" aria-expanded="${open}">
                     <span class="ref-num">${i + 1}</span>
-                    <span class="ref-label">${esc(authors)}<span class="yr">, ${esc(year)}</span></span>
+                    <span class="ref-main"><span class="ref-label">${esc(authors)}<span class="yr">, ${esc(year)}</span></span>${subLine(c)}</span>
                     <span class="ref-actions"><button class="icon-btn" data-copy="${i}" title="Copy">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span>
                     ${refBadge(c)}
@@ -564,7 +614,7 @@
 
     els.list.addEventListener('click', e => {
         const lk = e.target.closest('[data-lookup]');
-        if (lk) { e.stopPropagation(); lookup(state.visible[+lk.dataset.lookup]); return; }
+        if (lk) { e.stopPropagation(); state.onlineBlocked = false; lookup(state.visible[+lk.dataset.lookup]); return; }
         const cbb = e.target.closest('[data-cb]');
         if (cbb) { e.stopPropagation(); copyText(state.copyBuf[+cbb.dataset.cb], 'Reference copied'); return; }
         if (e.target.closest('.contexts')) return;
@@ -597,7 +647,18 @@
         if (e.key === '/' && !e.target.closest('input, textarea, select') && state.result) { e.preventDefault(); els.filter.focus(); }
     });
 
-    els.lookupAll.addEventListener('click', lookupAll);
+    els.lookupAll.addEventListener('click', () => lookupAll(false));
+    els.autoOnline.addEventListener('change', () => {
+        state.onlineBlocked = false;
+        updateLookupButton(); updateOnlineStatus();
+        if (els.autoOnline.checked) autoLookup(); else if (state.batch) state.batch.stop = true;
+    });
+    els.onlineStatus.addEventListener('click', e => {
+        if (e.target.id !== 'retry-online') return;
+        state.onlineBlocked = false;
+        for (const [k, v] of state.online) if (v.status === 'error') state.online.delete(k);
+        updateOnlineStatus(); lookupAll(true);
+    });
     els.copy.addEventListener('click', () => copyText(plainList(), `Copied ${state.visible.length} citations`));
     els.txt.addEventListener('click', () => download(`references_${stamp()}.txt`, plainList(), 'text/plain;charset=utf-8'));
     els.csv.addEventListener('click', () => download(`references_${stamp()}.csv`, toCsv(), 'text/csv;charset=utf-8'));
@@ -617,15 +678,16 @@
     // Remember sort, window and reference-list choice between visits (this browser only)
     const PREF = 'getreferences.prefs';
     function savePrefs() {
-        try { localStorage.setItem(PREF, JSON.stringify({ sort: els.sort.value, window: state.window, skipRefs: els.skipRefs.checked })); } catch { /* storage unavailable */ }
+        try { localStorage.setItem(PREF, JSON.stringify({ sort: els.sort.value, window: state.window, skipRefs: els.skipRefs.checked, autoOnline: els.autoOnline.checked })); } catch { /* storage unavailable */ }
     }
     try {
         const p = JSON.parse(localStorage.getItem(PREF) || '{}');
         if (p.sort && [...els.sort.options].some(o => o.value === p.sort)) els.sort.value = p.sort;
         if (typeof p.skipRefs === 'boolean') els.skipRefs.checked = p.skipRefs;
+        if (typeof p.autoOnline === 'boolean') els.autoOnline.checked = p.autoOnline;
         if ([0, 1, 2].includes(p.window)) els.windowRow.querySelector(`[data-window="${p.window}"]`).click();
     } catch { /* ignore */ }
-    [els.sort, els.skipRefs].forEach(el => el.addEventListener('change', savePrefs));
+    [els.sort, els.skipRefs, els.autoOnline].forEach(el => el.addEventListener('change', savePrefs));
     els.windowRow.addEventListener('click', savePrefs);
 
     run();
