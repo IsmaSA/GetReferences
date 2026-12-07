@@ -25,8 +25,9 @@ Everything runs **in your browser**. Files are never uploaded, so it is safe to 
   Dates and labels such as `(Spring 2011)`, `(Table 2)` or `(June 2015)` are not counted as citations.
 - **Keyword filter.** Show only citations in the same sentence as one or more terms, or within ±1 or ±2 sentences. Separate terms with commas and use `*` as a wildcard (`invas*, propagule pressure`).
 - **Counts, contexts and a year histogram.** Sort A–Z, by number of citations, by year or by order of appearance. Click a citation to see where it is cited. Click a histogram bar to filter to that year.
+- **Consistency checks.** Flags the same first author and year written in different ways (*Smith, 2010* vs *Smith et al., 2010*) and odd suffixes (*2021* cited alongside *2021a*, a *b* without an *a*).
 - **Export** the list by copying it, as TXT, or as CSV (citation, first author, year, mentions, documents, first context).
-- Light and dark mode, works on mobile.
+- Light and dark mode, works on mobile. Remembers your sort and filter settings; press `/` to jump to the list filter.
 
 Numbered styles (`[12]`, superscripts) are not supported.
 

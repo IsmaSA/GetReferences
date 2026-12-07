@@ -12,6 +12,7 @@
         empty: $('empty-state'), results: $('results'), demo: $('demo-btn'),
         statUnique: $('stat-unique'), statMentions: $('stat-mentions'), statSpan: $('stat-span'), statDocs: $('stat-docs'), statDocsLabel: $('stat-docs-label'),
         kwNote: $('keyword-note'), histWrap: $('histogram-wrap'), hist: $('histogram'), histMin: $('hist-min'), histMax: $('hist-max'),
+        checks: $('checks'), checksTitle: $('checks-title'), checksList: $('checks-list'),
         filter: $('filter-input'), sort: $('sort-select'), list: $('ref-list'), noMatch: $('no-match'),
         copy: $('copy-btn'), txt: $('txt-btn'), csv: $('csv-btn'), toast: $('toast'),
     };
@@ -213,6 +214,50 @@
         } else els.kwNote.hidden = true;
 
         renderHistogram(citations);
+        renderChecks(citations);
+    }
+
+    /** Flag likely inconsistencies: same first author + year written in different ways, and odd a/b suffixes. */
+    function findIssues(citations) {
+        const issues = [];
+        const byAuthorYear = new Map();
+        for (const c of citations) {
+            if (!c.year) continue;
+            const k = CiteX.foldKey(c.firstAuthor) + '|' + c.year;
+            if (!byAuthorYear.has(k)) byAuthorYear.set(k, []);
+            byAuthorYear.get(k).push(c);
+        }
+        for (const group of byAuthorYear.values()) {
+            const author = group[0].firstAuthor;
+            // 1) Different author forms for the same first author and year
+            const forms = [...new Set(group.map(c => c.label.replace(/,\s*\S+$/, '')))];
+            if (forms.length > 1) {
+                issues.push({ author, html: `<b>${esc(author)} ${group[0].year}</b> is written as ${forms.map(f => `“${esc(f)}”`).join(' and ')}. Same paper, or two papers that need <i>a</i>/<i>b</i>?` });
+            }
+            // 2) Suffix problems within one author form
+            for (const form of forms) {
+                const sfx = group.filter(c => c.label.startsWith(form + ',')).map(c => (c.yearLabel.match(/\d{4}([a-z]?)/) || [])[1] || '');
+                const letters = sfx.filter(Boolean).sort();
+                if (!letters.length) continue;
+                const y = group[0].year;
+                if (sfx.includes('')) issues.push({ author, html: `<b>${esc(form)}</b> is cited both as ${y} and ${y}${letters[0]}.` });
+                else if (letters.length === 1) issues.push({ author, html: `<b>${esc(form)}, ${y}${letters[0]}</b> is the only ${y} paper. Is the suffix needed?` });
+                else {
+                    const missing = [];
+                    for (let ch = 97; ch < letters[letters.length - 1].charCodeAt(0); ch++) if (!letters.includes(String.fromCharCode(ch))) missing.push(y + String.fromCharCode(ch));
+                    if (missing.length) issues.push({ author, html: `<b>${esc(form)}</b>: ${letters.map(l => y + l).join(', ')} are cited but ${missing.join(', ')} is not.` });
+                }
+            }
+        }
+        return issues;
+    }
+
+    function renderChecks(citations) {
+        const issues = findIssues(citations);
+        els.checks.hidden = !issues.length;
+        if (!issues.length) return;
+        els.checksTitle.textContent = `${issues.length} thing${issues.length > 1 ? 's' : ''} to check`;
+        els.checksList.innerHTML = issues.slice(0, 40).map(i => `<li><span>${i.html}</span><button data-show="${esc(i.author)}">Show</button></li>`).join('');
     }
 
     function renderHistogram(citations) {
@@ -388,6 +433,19 @@
         if (y) { els.filter.value = y; renderList(); }
     });
 
+    els.checksList.addEventListener('click', e => {
+        const b = e.target.closest('[data-show]');
+        if (!b) return;
+        els.filter.value = b.dataset.show;
+        renderList();
+        els.filter.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    // "/" jumps to the list filter
+    document.addEventListener('keydown', e => {
+        if (e.key === '/' && !e.target.closest('input, textarea, select') && state.result) { e.preventDefault(); els.filter.focus(); }
+    });
+
     els.copy.addEventListener('click', () => copyText(plainList(), `Copied ${state.visible.length} citations`));
     els.txt.addEventListener('click', () => download(`references_${stamp()}.txt`, plainList(), 'text/plain;charset=utf-8'));
     els.csv.addEventListener('click', () => download(`references_${stamp()}.csv`, toCsv(), 'text/csv;charset=utf-8'));
@@ -403,6 +461,20 @@
         document.querySelector('.tab[data-tab="paste"]').click();
         run();
     });
+
+    // Remember sort, window and reference-list choice between visits (this browser only)
+    const PREF = 'getreferences.prefs';
+    function savePrefs() {
+        try { localStorage.setItem(PREF, JSON.stringify({ sort: els.sort.value, window: state.window, skipRefs: els.skipRefs.checked })); } catch { /* storage unavailable */ }
+    }
+    try {
+        const p = JSON.parse(localStorage.getItem(PREF) || '{}');
+        if (p.sort && [...els.sort.options].some(o => o.value === p.sort)) els.sort.value = p.sort;
+        if (typeof p.skipRefs === 'boolean') els.skipRefs.checked = p.skipRefs;
+        if ([0, 1, 2].includes(p.window)) els.windowRow.querySelector(`[data-window="${p.window}"]`).click();
+    } catch { /* ignore */ }
+    [els.sort, els.skipRefs].forEach(el => el.addEventListener('change', savePrefs));
+    els.windowRow.addEventListener('click', savePrefs);
 
     run();
 })();
