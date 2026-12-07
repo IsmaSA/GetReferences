@@ -1,0 +1,10 @@
+{
+  "name": "getreferences",
+  "private": true,
+  "description": "Extract author-year in-text citations from manuscripts, entirely in the browser",
+  "scripts": {
+    "test": "node --test tests/",
+    "serve": "python3 -m http.server 8000 --directory docs"
+  },
+  "license": "MIT"
+}

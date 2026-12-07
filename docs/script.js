@@ -1,372 +1,408 @@
 /**
- * Citation Extractor - Frontend JavaScript
- * Modern UI with enhanced user experience
+ * GetReferences — UI logic. Everything runs locally; no file is uploaded anywhere.
+ * Depends on: vendor/jszip.min.js (reading .docx) and extractor.js (window.CiteX).
  */
+(() => {
+    'use strict';
 
-// =============================================================================
-// DOM Elements
-// =============================================================================
+    const $ = id => document.getElementById(id);
+    const els = {
+        drop: $('drop-zone'), fileInput: $('file-input'), fileList: $('file-list'), paste: $('paste-input'),
+        keyword: $('keyword-input'), windowRow: $('window-row'), skipRefs: $('skip-refs'), clear: $('clear-btn'),
+        empty: $('empty-state'), results: $('results'), demo: $('demo-btn'),
+        statUnique: $('stat-unique'), statMentions: $('stat-mentions'), statSpan: $('stat-span'), statDocs: $('stat-docs'), statDocsLabel: $('stat-docs-label'),
+        kwNote: $('keyword-note'), histWrap: $('histogram-wrap'), hist: $('histogram'), histMin: $('hist-min'), histMax: $('hist-max'),
+        filter: $('filter-input'), sort: $('sort-select'), list: $('ref-list'), noMatch: $('no-match'),
+        copy: $('copy-btn'), txt: $('txt-btn'), csv: $('csv-btn'), toast: $('toast'),
+    };
 
-const dropZone = document.getElementById('drop-zone');
-const fileInput = document.getElementById('file-input');
-const fileList = document.getElementById('file-list');
-const extractBtn = document.getElementById('extract-btn');
-const clearBtn = document.getElementById('clear-btn');
-const resultsSection = document.getElementById('results-section');
-const resultsCount = document.getElementById('results-count');
-const resultsContainer = document.getElementById('results-container');
-const resultsFooter = document.getElementById('results-footer');
-const copyBtn = document.getElementById('copy-btn');
-const downloadBtn = document.getElementById('download-btn');
-const errorMessage = document.getElementById('error-message');
-const errorText = document.getElementById('error-text');
-const toast = document.getElementById('toast');
-const toastMessage = document.getElementById('toast-message');
+    const state = { files: [], window: 1, result: null, visible: [] };
+    let nextId = 1;
 
-// =============================================================================
-// Configuration
-// =============================================================================
+    // =========================================================================
+    // Reading documents
+    // =========================================================================
+    const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
-// API URL - Replace with your actual Render deployment URL
-const API_URL = 'https://getreferences.onrender.com';
+    /** Text of one <w:p>, without descending into nested paragraphs (text boxes) or VML fallbacks. */
+    function paragraphText(p) {
+        let out = '';
+        (function walk(node) {
+            for (const n of node.childNodes) {
+                if (n.nodeType !== 1) continue;
+                const ln = n.localName;
+                if (n !== p && ln === 'p' && n.namespaceURI === W) continue;          // nested paragraph: handled on its own
+                if (ln === 'Fallback' || ln === 'delText' || ln === 'instrText') continue;
+                if (n.namespaceURI === W) {
+                    if (ln === 't') { out += n.textContent; continue; }
+                    if (ln === 'tab' || ln === 'br' || ln === 'cr') { out += ' '; continue; }
+                    if (ln === 'noBreakHyphen') { out += '-'; continue; }
+                    if (ln === 'sym') { out += ' '; continue; }
+                }
+                walk(n);
+            }
+        })(p);
+        return out.replace(/\s+/g, ' ').trim();
+    }
 
-// =============================================================================
-// State
-// =============================================================================
-
-let uploadedFiles = [];
-let extractedReferences = [];
-
-// =============================================================================
-// Utility Functions
-// =============================================================================
-
-function formatFileSize(bytes) {
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
-function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
-}
-
-function showToast(message, duration = 3000) {
-    toastMessage.textContent = message;
-    toast.hidden = false;
-    setTimeout(() => toast.classList.add('show'), 10);
-    
-    setTimeout(() => {
-        toast.classList.remove('show');
-        setTimeout(() => toast.hidden = true, 300);
-    }, duration);
-}
-
-function getFileIcon(filename) {
-    if (filename.endsWith('.docx')) return '📄';
-    if (filename.endsWith('.txt')) return '📝';
-    return '📁';
-}
-
-// =============================================================================
-// File Handling
-// =============================================================================
-
-function handleFiles(files) {
-    const validExtensions = ['.docx', '.doc', '.txt'];
-    let addedCount = 0;
-    
-    for (const file of files) {
-        const ext = '.' + file.name.split('.').pop().toLowerCase();
-        
-        if (!validExtensions.includes(ext)) {
-            showError(`Unsupported file: ${file.name}. Only .docx, .doc and .txt files are supported.`);
-            continue;
+    function paragraphsFromXml(xmlString) {
+        if (!xmlString) return [];
+        const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
+        const ps = doc.getElementsByTagNameNS(W, 'p');
+        const out = [];
+        for (const p of ps) {
+            // skip paragraphs that live inside an mc:Fallback (duplicate of the modern text box)
+            let a = p.parentNode, fallback = false;
+            while (a && a.nodeType === 1) { if (a.localName === 'Fallback') { fallback = true; break; } a = a.parentNode; }
+            if (fallback) continue;
+            const t = paragraphText(p);
+            if (t) out.push(t);
         }
-        
-        if (uploadedFiles.some(f => f.name === file.name && f.size === file.size)) {
-            continue;
-        }
-        
-        uploadedFiles.push(file);
-        addedCount++;
+        return out;
     }
-    
-    if (addedCount > 0) {
-        showToast(`Added ${addedCount} file${addedCount > 1 ? 's' : ''}`);
-    }
-    
-    updateFileList();
-    updateUI();
-    hideError();
-}
 
-function updateFileList() {
-    if (uploadedFiles.length === 0) {
-        fileList.innerHTML = '';
-        return;
+    async function readDocx(file) {
+        const zip = await JSZip.loadAsync(await file.arrayBuffer());
+        const main = zip.file('word/document.xml');
+        if (!main) throw new Error('not a valid Word document');
+        const read = async path => (zip.file(path) ? zip.file(path).async('string') : '');
+        const [body, foot, end] = await Promise.all([main.async('string'), read('word/footnotes.xml'), read('word/endnotes.xml')]);
+        const notes = [...paragraphsFromXml(foot), ...paragraphsFromXml(end)]
+            .filter(t => !/^(?:separator|continuationSeparator)$/i.test(t));
+        return { paragraphs: paragraphsFromXml(body), notes };
     }
-    
-    fileList.innerHTML = uploadedFiles.map((file, index) => `
-        <div class="file-item">
-            <div class="file-icon">${getFileIcon(file.name)}</div>
-            <div class="file-info">
-                <div class="file-name">${escapeHtml(file.name)}</div>
-                <div class="file-size">${formatFileSize(file.size)}</div>
-            </div>
-            <button class="file-remove" data-index="${index}" title="Remove file">
-                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <line x1="18" y1="6" x2="6" y2="18"></line>
-                    <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-            </button>
-        </div>
-    `).join('');
-    
-    // Add remove handlers
-    fileList.querySelectorAll('.file-remove').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            const index = parseInt(e.currentTarget.dataset.index);
-            uploadedFiles.splice(index, 1);
-            updateFileList();
-            updateUI();
-            showToast('File removed');
-        });
+
+    async function readText(file) {
+        const buf = await file.arrayBuffer();
+        let text;
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+        catch { text = new TextDecoder('windows-1252').decode(buf); }
+        return { paragraphs: toParagraphs(text), notes: [] };
+    }
+
+    /** Plain text → paragraphs. Hard-wrapped lines are re-joined; short lines without end punctuation
+     *  (headings such as "References") stay on their own so the reference list can be detected. */
+    function toParagraphs(text) {
+        const out = [];
+        let cur = [];
+        const flush = () => { if (cur.length) out.push(cur.join(' ').replace(/\s+/g, ' ').trim()); cur = []; };
+        for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
+            const t = raw.trim();
+            if (!t) { flush(); continue; }
+            if (t.length < 60 && !/[.,;:)\]]$/.test(t)) { flush(); out.push(t); continue; }
+            cur.push(t);
+        }
+        flush();
+        return out.filter(Boolean);
+    }
+
+    async function addFiles(fileList) {
+        const added = [];
+        for (const f of fileList) {
+            const ext = (f.name.split('.').pop() || '').toLowerCase();
+            if (state.files.some(x => x.name === f.name && x.size === f.size)) continue;
+            const entry = { id: nextId++, name: f.name, size: f.size, ext, paragraphs: [], notes: [], error: null, loading: true };
+            state.files.push(entry);
+            added.push({ entry, f });
+        }
+        if (!added.length) return;
+        renderFiles();
+        await Promise.all(added.map(async ({ entry, f }) => {
+            try {
+                if (entry.ext === 'docx') Object.assign(entry, await readDocx(f));
+                else if (['txt', 'md', 'text'].includes(entry.ext)) Object.assign(entry, await readText(f));
+                else if (entry.ext === 'doc') throw new Error('old .doc format: save it as .docx in Word first');
+                else if (entry.ext === 'pdf') throw new Error('PDF is not supported yet: use the .docx');
+                else throw new Error('unsupported file type');
+            } catch (e) {
+                entry.error = e.message || String(e);
+            }
+            entry.loading = false;
+        }));
+        const ok = added.filter(a => !a.entry.error).length;
+        if (ok) toast(`Read ${ok} file${ok > 1 ? 's' : ''}`);
+        renderFiles();
+        run();
+    }
+
+    // =========================================================================
+    // Analysis
+    // =========================================================================
+    function collectDocs() {
+        const skip = els.skipRefs.checked;
+        const docs = [];
+        for (const f of state.files) {
+            if (f.error || f.loading) continue;
+            const { body, removed } = skip ? CiteX.stripReferenceSection(f.paragraphs) : { body: f.paragraphs, removed: 0 };
+            f.removedRefs = removed;
+            docs.push({ name: f.name, text: [...body, ...f.notes].join('\n\n') });
+        }
+        const pasted = els.paste.value.trim();
+        if (pasted) {
+            const paras = toParagraphs(pasted);
+            const body = skip ? CiteX.stripReferenceSection(paras).body : paras;
+            docs.push({ name: 'Pasted text', text: body.join('\n\n') });
+        }
+        return docs;
+    }
+
+    function run() {
+        const docs = collectDocs();
+        renderFiles();
+        els.clear.hidden = !(state.files.length || els.paste.value.trim());
+        if (!docs.length) {
+            state.result = null;
+            els.results.hidden = true;
+            els.empty.hidden = false;
+            return;
+        }
+        state.result = CiteX.analyse(docs, { keyword: els.keyword.value, window: state.window, maxContexts: 30 });
+        state.result.docCount = docs.length;
+        els.empty.hidden = true;
+        els.results.hidden = false;
+        renderSummary();
+        renderList();
+    }
+
+    const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+    const runSoon = debounce(run, 180);
+
+    // =========================================================================
+    // Rendering
+    // =========================================================================
+    const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const fmtSize = b => b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1048576).toFixed(1)} MB`;
+
+    function renderFiles() {
+        els.fileList.innerHTML = state.files.map(f => {
+            let meta;
+            if (f.loading) meta = 'Reading…';
+            else if (f.error) meta = esc(f.error);
+            else {
+                meta = `${fmtSize(f.size)} · ${f.paragraphs.length} paragraphs`;
+                if (f.notes.length) meta += ` · ${f.notes.length} notes`;
+                if (els.skipRefs.checked && f.removedRefs) meta += ' · reference list skipped';
+            }
+            const badge = f.error ? 'err' : f.ext === 'docx' ? '' : 'txt';
+            return `<li class="file-item">
+                <span class="file-badge ${badge}">${esc(f.ext.slice(0, 4).toUpperCase() || '?')}</span>
+                <span><div class="file-name" title="${esc(f.name)}">${esc(f.name)}</div><div class="file-meta ${f.error ? 'err' : ''}">${meta}</div></span>
+                <button class="icon-btn" data-remove="${f.id}" title="Remove" aria-label="Remove ${esc(f.name)}">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+                </button></li>`;
+        }).join('');
+    }
+
+    function renderSummary() {
+        const { citations, stats, docCount } = state.result;
+        els.statUnique.textContent = stats.unique.toLocaleString();
+        els.statMentions.textContent = stats.mentions.toLocaleString();
+        els.statDocs.textContent = docCount;
+        els.statDocsLabel.textContent = docCount === 1 ? 'document' : 'documents';
+        const years = citations.map(c => c.year).filter(Boolean);
+        els.statSpan.textContent = years.length ? `${Math.min(...years)}–${Math.max(...years)}` : '–';
+
+        const kw = els.keyword.value.trim();
+        if (kw) {
+            const where = state.window === 0 ? 'in the same sentence as' : `within ±${state.window} sentence${state.window > 1 ? 's' : ''} of`;
+            els.kwNote.innerHTML = stats.keywordSentences
+                ? `Showing only citations ${where} <strong>${esc(kw)}</strong> (found in ${stats.keywordSentences} sentence${stats.keywordSentences > 1 ? 's' : ''}).`
+                : `<strong>${esc(kw)}</strong> was not found in the text.`;
+            els.kwNote.hidden = false;
+        } else els.kwNote.hidden = true;
+
+        renderHistogram(citations);
+    }
+
+    function renderHistogram(citations) {
+        const years = citations.map(c => c.year).filter(Boolean);
+        if (years.length < 3) { els.histWrap.hidden = true; return; }
+        els.histWrap.hidden = false;
+        const min = Math.min(...years), max = Math.max(...years), span = max - min + 1;
+        const bin = span <= 70 ? 1 : span <= 200 ? 5 : 10;
+        const start = Math.floor(min / bin) * bin;
+        const n = Math.floor((max - start) / bin) + 1;
+        const counts = new Array(n).fill(0);
+        years.forEach(y => counts[Math.floor((y - start) / bin)]++);
+        const top = Math.max(...counts);
+        els.hist.innerHTML = counts.map((c, i) => {
+            const from = start + i * bin, label = bin === 1 ? from : `${from}–${from + bin - 1}`;
+            return `<div class="bar ${c ? '' : 'zero'}" style="height:${c ? Math.max(6, (c / top) * 100) : 0}%" title="${label}: ${c} work${c === 1 ? '' : 's'}" data-year="${bin === 1 ? from : ''}"></div>`;
+        }).join('');
+        els.histMin.textContent = start;
+        els.histMax.textContent = start + (n - 1) * bin + (bin > 1 ? bin - 1 : 0);
+    }
+
+    function sorted(list) {
+        const by = els.sort.value;
+        const a = [...list];
+        const alpha = (x, y) => x.key.localeCompare(y.key);
+        const yr = c => c.year ?? 9999;
+        if (by === 'alpha') a.sort((x, y) => CiteX.foldKey(x.firstAuthor).localeCompare(CiteX.foldKey(y.firstAuthor)) || yr(x) - yr(y) || alpha(x, y));
+        if (by === 'count') a.sort((x, y) => y.count - x.count || alpha(x, y));
+        if (by === 'year') a.sort((x, y) => yr(y) - yr(x) || alpha(x, y));
+        if (by === 'year-asc') a.sort((x, y) => yr(x) - yr(y) || alpha(x, y));
+        if (by === 'order') a.sort((x, y) => x.order - y.order);
+        return a;
+    }
+
+    /** Wrap ranges matched by the given regexes in <mark>, escaping everything else. */
+    function highlight(text, rules) {
+        const ranges = [];
+        for (const { re, cls } of rules) {
+            if (!re) continue;
+            re.lastIndex = 0;
+            let m;
+            while ((m = re.exec(text))) {
+                if (!m[0]) { re.lastIndex++; continue; }
+                const r = [m.index, m.index + m[0].length, cls];
+                if (!ranges.some(o => r[0] < o[1] && r[1] > o[0])) ranges.push(r);
+                if (!re.global) break;
+            }
+        }
+        ranges.sort((a, b) => a[0] - b[0]);
+        let out = '', pos = 0;
+        for (const [s, e, cls] of ranges) { out += esc(text.slice(pos, s)) + `<mark class="${cls}">${esc(text.slice(s, e))}</mark>`; pos = e; }
+        return out + esc(text.slice(pos));
+    }
+
+    function renderList() {
+        const q = CiteX.foldKey(els.filter.value);
+        const list = sorted(state.result.citations).filter(c => !q || c.key.includes(q) || CiteX.foldKey(c.files.join(' ')).includes(q));
+        state.visible = list;
+        els.noMatch.hidden = list.length > 0 || !state.result.citations.length;
+        if (!state.result.citations.length) {
+            els.list.innerHTML = `<li class="no-match">No author–year citations found${els.keyword.value.trim() ? ' near this keyword' : ''}.</li>`;
+            return;
+        }
+        const kwRe = CiteX.keywordRegex(els.keyword.value);
+        const hot = Math.max(3, Math.ceil(Math.max(...state.result.citations.map(c => c.count)) * 0.5));
+        const multiFile = state.result.docCount > 1;
+
+        els.list.innerHTML = list.slice(0, 2000).map((c, i) => {
+            const cut = c.label.lastIndexOf(', ');
+            const authors = c.label.slice(0, cut), year = c.label.slice(cut + 2);
+            const y4 = (year.match(/\d{4}/) || [year])[0];
+            const citeRe = new RegExp(`${reEsc(c.firstAuthor)}[^;]{0,90}?${reEsc(y4)}[a-z]?`, 'gu');
+            const ctx = c.contexts.map(x => `<p class="ctx">${multiFile ? `<span class="ctx-file">${esc(x.file)}</span>` : ''}${highlight(x.sentence, [{ re: citeRe, cls: 'cite' }, { re: kwRe, cls: 'kw' }])}</p>`).join('');
+            const more = c.count > c.contexts.length ? `<p class="ctx-more">+ ${c.count - c.contexts.length} more mention${c.count - c.contexts.length > 1 ? 's' : ''}</p>` : '';
+            return `<li class="ref" data-i="${i}" style="animation-delay:${Math.min(i, 20) * 12}ms">
+                <div class="ref-row" role="button" tabindex="0" aria-expanded="false">
+                    <span class="ref-num">${i + 1}</span>
+                    <span class="ref-label">${esc(authors)}<span class="yr">, ${esc(year)}</span></span>
+                    <span class="ref-actions"><button class="icon-btn" data-copy="${i}" title="Copy">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span>
+                    <span class="count ${c.count >= hot ? 'hot' : ''}" title="Cited ${c.count}× in the text">${c.count}×</span>
+                    <span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
+                </div>
+                <div class="contexts">${ctx}${more}</div>
+            </li>`;
+        }).join('');
+    }
+
+    // =========================================================================
+    // Export
+    // =========================================================================
+    const plainList = () => state.visible.map(c => c.label).join('\n');
+    const stamp = () => new Date().toISOString().slice(0, 10);
+
+    function download(name, content, type) {
+        const url = URL.createObjectURL(new Blob([content], { type }));
+        const a = Object.assign(document.createElement('a'), { href: url, download: name });
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function toCsv() {
+        const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const rows = [['citation', 'first_author', 'year', 'mentions', 'documents', 'first_context']];
+        state.visible.forEach(c => rows.push([c.label, c.firstAuthor, c.yearLabel, c.count, c.files.join('; '), c.contexts[0]?.sentence]));
+        return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
+    }
+
+    async function copyText(text, msg) {
+        try { await navigator.clipboard.writeText(text); toast(msg); }
+        catch { toast('Could not access the clipboard'); }
+    }
+
+    function toast(msg) {
+        els.toast.textContent = msg;
+        els.toast.hidden = false;
+        requestAnimationFrame(() => els.toast.classList.add('show'));
+        clearTimeout(toast.t);
+        toast.t = setTimeout(() => { els.toast.classList.remove('show'); setTimeout(() => (els.toast.hidden = true), 200); }, 2200);
+    }
+
+    // =========================================================================
+    // Events
+    // =========================================================================
+    document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => { t.classList.toggle('is-active', t === tab); t.setAttribute('aria-selected', t === tab); });
+        document.querySelectorAll('.tab-panel').forEach(p => (p.hidden = p.dataset.panel !== tab.dataset.tab));
+        if (tab.dataset.tab === 'paste') els.paste.focus();
+    }));
+
+    els.drop.addEventListener('click', () => els.fileInput.click());
+    els.drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); els.fileInput.click(); } });
+    els.fileInput.addEventListener('change', () => { addFiles(els.fileInput.files); els.fileInput.value = ''; });
+    ['dragenter', 'dragover'].forEach(ev => els.drop.addEventListener(ev, e => { e.preventDefault(); els.drop.classList.add('is-over'); }));
+    ['dragleave', 'drop'].forEach(ev => els.drop.addEventListener(ev, e => { e.preventDefault(); els.drop.classList.remove('is-over'); }));
+    els.drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+    // Dropping anywhere on the page works too
+    window.addEventListener('dragover', e => e.preventDefault());
+    window.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer?.files?.length && !els.drop.contains(e.target)) addFiles(e.dataTransfer.files); });
+
+    els.fileList.addEventListener('click', e => {
+        const b = e.target.closest('[data-remove]');
+        if (!b) return;
+        state.files = state.files.filter(f => f.id !== +b.dataset.remove);
+        run();
     });
-}
 
-// =============================================================================
-// UI State Management
-// =============================================================================
+    els.paste.addEventListener('input', runSoon);
+    els.keyword.addEventListener('input', () => { els.windowRow.setAttribute('aria-disabled', !els.keyword.value.trim()); runSoon(); });
+    els.skipRefs.addEventListener('change', run);
+    els.windowRow.querySelectorAll('[data-window]').forEach(b => b.addEventListener('click', () => {
+        state.window = +b.dataset.window;
+        els.windowRow.querySelectorAll('[data-window]').forEach(x => { x.classList.toggle('is-on', x === b); x.setAttribute('aria-checked', x === b); });
+        run();
+    }));
 
-function updateUI() {
-    const hasFiles = uploadedFiles.length > 0;
-    
-    // Enable extract button if files are uploaded
-    extractBtn.disabled = !hasFiles;
-    clearBtn.hidden = !(hasFiles || extractedReferences.length > 0);
-}
+    els.filter.addEventListener('input', () => state.result && renderList());
+    els.sort.addEventListener('change', () => state.result && renderList());
 
-function setLoading(loading) {
-    extractBtn.disabled = loading;
-    
-    const btnContent = extractBtn.querySelector('.btn-content');
-    const btnLoading = extractBtn.querySelector('.btn-loading');
-    
-    btnContent.hidden = loading;
-    btnLoading.hidden = !loading;
-}
-
-function showError(message) {
-    errorText.textContent = message;
-    errorMessage.hidden = false;
-}
-
-function hideError() {
-    errorMessage.hidden = true;
-}
-
-function hideResults() {
-    resultsSection.hidden = true;
-    resultsContainer.innerHTML = '';
-    resultsFooter.hidden = true;
-    extractedReferences = [];
-}
-
-function clearAll() {
-    uploadedFiles = [];
-    extractedReferences = [];
-    fileInput.value = '';
-    updateFileList();
-    hideResults();
-    hideError();
-    updateUI();
-    showToast('Cleared all');
-}
-
-// =============================================================================
-// Drag and Drop
-// =============================================================================
-
-dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropZone.classList.add('drag-over');
-});
-
-dropZone.addEventListener('dragleave', (e) => {
-    e.preventDefault();
-    dropZone.classList.remove('drag-over');
-});
-
-dropZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dropZone.classList.remove('drag-over');
-    
-    if (e.dataTransfer.files.length > 0) {
-        handleFiles(e.dataTransfer.files);
-    }
-});
-
-dropZone.addEventListener('click', (e) => {
-    if (e.target.tagName !== 'LABEL' && e.target.tagName !== 'INPUT') {
-        fileInput.click();
-    }
-});
-
-fileInput.addEventListener('change', (e) => {
-    if (e.target.files.length > 0) {
-        handleFiles(e.target.files);
-        fileInput.value = '';
-    }
-});
-
-// =============================================================================
-// Form Events
-// =============================================================================
-
-extractBtn.addEventListener('click', extractReferences);
-clearBtn.addEventListener('click', clearAll);
-
-// =============================================================================
-// API Communication
-// =============================================================================
-
-async function extractReferences() {
-    if (uploadedFiles.length === 0) {
-        return;
-    }
-    
-    setLoading(true);
-    hideError();
-    hideResults();
-    
-    try {
-        const formData = new FormData();
-        uploadedFiles.forEach(file => {
-            formData.append('files', file);
-        });
-        
-        const response = await fetch(`${API_URL}/extract`, {
-            method: 'POST',
-            body: formData
-        });
-        
-        if (!response.ok) {
-            const errorData = await response.json().catch(() => ({}));
-            throw new Error(errorData.detail || `Server error: ${response.status}`);
-        }
-        
-        const data = await response.json();
-        extractedReferences = data.references;
-        displayResults(extractedReferences);
-        
-        if (extractedReferences.length > 0) {
-            showToast(`Found ${extractedReferences.length} reference${extractedReferences.length > 1 ? 's' : ''}`);
-        }
-        
-    } catch (error) {
-        if (error.message === 'Failed to fetch') {
-            showError('Cannot connect to server. The backend service may be starting up - please try again in a moment.');
-        } else {
-            showError(error.message || 'An error occurred while processing your request.');
-        }
-    } finally {
-        setLoading(false);
-    }
-}
-
-// =============================================================================
-// Results Display
-// =============================================================================
-
-function displayResults(references) {
-    resultsSection.hidden = false;
-    
-    if (references.length === 0) {
-        resultsCount.textContent = '0 found';
-        resultsContainer.innerHTML = `
-            <div class="no-results">
-                <div class="no-results-icon">🔍</div>
-                <p><strong>No references found</strong></p>
-                <p>Check that your documents contain citations.</p>
-            </div>
-        `;
-        resultsFooter.hidden = true;
-        return;
-    }
-    
-    resultsCount.textContent = `${references.length} found`;
-    
-    resultsContainer.innerHTML = references.map((ref, index) => `
-        <div class="reference-item">
-            <span class="reference-number">${index + 1}</span>
-            <span class="reference-text">${escapeHtml(ref)}</span>
-            <button class="reference-copy" data-ref="${escapeHtml(ref)}" title="Copy reference">
-                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1-2 2v1"></path>
-                </svg>
-            </button>
-        </div>
-    `).join('');
-    
-    resultsFooter.hidden = false;
-    
-    // Add individual copy handlers
-    resultsContainer.querySelectorAll('.reference-copy').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            const ref = e.currentTarget.dataset.ref;
-            await copyToClipboard(ref);
-            showToast('Reference copied!');
-        });
+    els.list.addEventListener('click', e => {
+        const cp = e.target.closest('[data-copy]');
+        if (cp) { e.stopPropagation(); copyText(state.visible[+cp.dataset.copy].label, 'Citation copied'); return; }
+        const row = e.target.closest('.ref-row');
+        if (!row) return;
+        const li = row.parentElement;
+        li.classList.toggle('open');
+        row.setAttribute('aria-expanded', li.classList.contains('open'));
     });
-}
+    els.list.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('ref-row')) { e.preventDefault(); e.target.click(); } });
 
-// =============================================================================
-// Export Functions
-// =============================================================================
+    els.hist.addEventListener('click', e => {
+        const y = e.target.closest('.bar')?.dataset.year;
+        if (y) { els.filter.value = y; renderList(); }
+    });
 
-async function copyToClipboard(text) {
-    try {
-        await navigator.clipboard.writeText(text);
-        return true;
-    } catch (err) {
-        console.error('Failed to copy:', err);
-        return false;
-    }
-}
+    els.copy.addEventListener('click', () => copyText(plainList(), `Copied ${state.visible.length} citations`));
+    els.txt.addEventListener('click', () => download(`references_${stamp()}.txt`, plainList(), 'text/plain;charset=utf-8'));
+    els.csv.addEventListener('click', () => download(`references_${stamp()}.csv`, toCsv(), 'text/csv;charset=utf-8'));
 
-copyBtn.addEventListener('click', async () => {
-    const text = extractedReferences.join('\n');
-    const success = await copyToClipboard(text);
-    
-    if (success) {
-        showToast('All references copied to clipboard!');
-    } else {
-        showError('Failed to copy to clipboard');
-    }
-});
+    els.clear.addEventListener('click', () => {
+        state.files = []; els.paste.value = ''; els.keyword.value = ''; els.filter.value = '';
+        els.windowRow.setAttribute('aria-disabled', 'true');
+        run(); toast('Cleared');
+    });
 
-downloadBtn.addEventListener('click', () => {
-    const text = extractedReferences.join('\n');
-    const blob = new Blob([text], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `references_${new Date().toISOString().slice(0, 10)}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    
-    showToast('References downloaded!');
-});
+    els.demo.addEventListener('click', () => {
+        els.paste.value = `Biological invasions are among the main drivers of biodiversity loss (IPBES, 2023; Pyšek et al., 2020). Since Elton (1958), ecologists have asked why some introduced species become invasive while most fail. Propagule pressure is consistently the best predictor of establishment success (Lockwood et al., 2005; Simberloff, 2009). Many invasions show a lag phase before rapid spread (Crooks, 2005), and the economic costs of invasive species keep rising (Diagne et al., 2021a, b; Haubrock et al., 2021). Soto and Haubrock (2023) showed that freshwater ecosystems are especially affected, in line with earlier work by García-Berthou & Moyle (2005). Most of Europe now has binding regulation (European Commission, 2014), although propagule pressure from the pet trade remains high (see Lockwood et al., 2005 for a review).`;
+        document.querySelector('.tab[data-tab="paste"]').click();
+        run();
+    });
 
-// =============================================================================
-// Initialize
-// =============================================================================
-
-updateUI();
+    run();
+})();
