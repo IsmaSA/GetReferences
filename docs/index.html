@@ -3,186 +3,173 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Citation Extractor | Academic Reference Tool</title>
-    <link rel="stylesheet" href="styles.css">
+    <title>GetReferences · Extract in-text citations from your manuscripts</title>
+    <meta name="description" content="Free, private tool for researchers: drop a Word document and get every in-text citation, counted and exportable. Runs entirely in your browser.">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+    <link href="https://fonts.googleapis.com/css2?family=Literata:ital,opsz,wght@0,7..72,500;0,7..72,600;1,7..72,500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b4f8a'/><text x='16' y='23' font-family='Georgia,serif' font-size='19' font-weight='700' fill='%23ffffff' text-anchor='middle'>“</text></svg>">
+    <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <div class="app-container">
-        <!-- Header -->
-        <header class="app-header">
-            <div class="logo">
-                <span class="logo-icon">📚</span>
-                <div class="logo-text">
-                    <h1>Citation Extractor</h1>
-                    <span class="tagline">Extract references from academic documents instantly</span>
-                </div>
-            </div>
-        </header>
+<div class="page">
 
-        <!-- Main Content -->
-        <main class="main-content">
-            <!-- Step 1: Upload Files -->
-            <section class="card upload-card">
-                <div class="card-header">
-                    <span class="step-badge">1</span>
-                    <h2>Upload Documents</h2>
-                </div>
-                <div class="card-body">
-                    <div id="drop-zone" class="drop-zone">
-                        <div class="drop-zone-content">
-                            <div class="upload-icon">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                                    <polyline points="17 8 12 3 7 8"></polyline>
-                                    <line x1="12" y1="3" x2="12" y2="15"></line>
-                                </svg>
-                            </div>
-                            <p class="drop-text">Drag & drop your files here</p>
-                            <p class="drop-divider"><span>or</span></p>
-                            <label for="file-input" class="browse-btn">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path>
-                                    <polyline points="13 2 13 9 20 9"></polyline>
-                                </svg>
-                                Browse Files
-                            </label>
-                            <input type="file" id="file-input" multiple accept=".docx,.txt" hidden>
-                            <p class="supported-formats">Supported: .docx, .txt</p>
-                        </div>
-                    </div>
-                    
-                    <div id="file-list" class="file-list"></div>
-                </div>
-            </section>
+    <div class="top">
+    <header class="masthead">
+        <a class="brand" href="./">
+            <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 32 32" width="34" height="34"><rect width="32" height="32" rx="9" fill="currentColor"/><path d="M10.5 20.5c0-3.6 1.6-6.3 4.6-8l.9 1.4c-1.7 1.1-2.6 2.4-2.7 4 1.6 0 2.7 1 2.7 2.5 0 1.6-1.2 2.7-2.8 2.7-1.7 0-2.7-1.1-2.7-2.6zm7.6 0c0-3.6 1.6-6.3 4.6-8l.9 1.4c-1.7 1.1-2.6 2.4-2.7 4 1.6 0 2.7 1 2.7 2.5 0 1.6-1.2 2.7-2.8 2.7-1.7 0-2.7-1.1-2.7-2.6z" fill="var(--paper)"/></svg>
+            </span>
+            <span class="brand-name">GetReferences</span>
+        </a>
+        <span class="privacy-pill" title="Files are read by your browser and never uploaded. Only the optional Crossref lookup sends an author name, year and a few keywords.">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            Private — your files never leave your computer
+        </span>
+    </header>
 
-            <!-- Step 2: Process -->
-            <section class="card action-card">
-                <div class="card-header">
-                    <span class="step-badge">2</span>
-                    <h2>Extract References</h2>
-                </div>
-                <div class="card-body">
-                    <button id="extract-btn" class="extract-btn" disabled>
-                        <span class="btn-content">
-                            <svg class="btn-icon" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="11" cy="11" r="8"></circle>
-                                <path d="m21 21-4.3-4.3"></path>
-                            </svg>
-                            <span class="btn-text">Extract References</span>
-                        </span>
-                        <span class="btn-loading" hidden>
-                            <span class="spinner"></span>
-                            <span>Processing...</span>
-                        </span>
-                    </button>
-                    <button id="clear-btn" class="clear-btn" hidden>
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M3 6h18"></path>
-                            <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-                            <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-                        </svg>
-                        Clear All
-                    </button>
-                </div>
-            </section>
-
-            <!-- Results -->
-            <section id="results-section" class="card results-card" hidden>
-                <div class="card-header results-header">
-                    <div class="results-title">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-                            <polyline points="22 4 12 14.01 9 11.01"></polyline>
-                        </svg>
-                        <h2>Extracted References</h2>
-                    </div>
-                    <div id="results-count" class="results-count"></div>
-                </div>
-                <div class="card-body">
-                    <div id="results-container" class="results-container"></div>
-                </div>
-                <div class="card-footer" id="results-footer" hidden>
-                    <button id="copy-btn" class="action-btn copy-btn">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                        </svg>
-                        Copy All
-                    </button>
-                    <button id="download-btn" class="action-btn download-btn">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="7 10 12 15 17 10"></polyline>
-                            <line x1="12" y1="15" x2="12" y2="3"></line>
-                        </svg>
-                        Download TXT
-                    </button>
-                </div>
-            </section>
-
-            <!-- Error Message -->
-            <div id="error-message" class="error-message" hidden>
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <line x1="12" y1="8" x2="12" y2="12"></line>
-                    <line x1="12" y1="16" x2="12.01" y2="16"></line>
-                </svg>
-                <span id="error-text"></span>
-            </div>
-        </main>
-
-        <!-- Footer -->
-        <footer class="app-footer">
-            <div class="footer-content">
-                <div class="footer-brand">
-                    <span class="footer-logo">📚</span>
-                    <span class="footer-title">Citation Extractor</span>
-                </div>
-                <p class="footer-description">
-                    A free tool for researchers to extract citations from academic documents.
-                </p>
-                <div class="footer-links">
-                    <a href="https://github.com/IsmaSA/GetReferences" target="_blank" class="footer-link">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
-                        </svg>
-                        GitHub
-                    </a>
-                    <a href="https://twitter.com/Isma_Soto_A" target="_blank" class="footer-link">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/>
-                        </svg>
-                        Twitter
-                    </a>
-                    <a href="https://scholar.google.com/citations?user=YOUR_ID" target="_blank" class="footer-link">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M5.242 13.769L0 9.5 12 0l12 9.5-5.242 4.269C17.548 11.249 14.978 9.5 12 9.5c-2.977 0-5.548 1.748-6.758 4.269zM12 10a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"/>
-                        </svg>
-                        Scholar
-                    </a>
-                </div>
-            </div>
-            <div class="footer-divider"></div>
-            <div class="footer-bottom">
-                <p class="footer-credit">
-                    Developed with ❤️ by <a href="https://github.com/IsmaSA" target="_blank">Ismael Soto</a>
-                </p>
-                <p class="footer-copyright">
-                    © 2025 Citation Extractor. Open source under MIT License.
-                </p>
-            </div>
-        </footer>
+    <section class="hero">
+        <h1>Every citation in your manuscript, <em>in one list.</em></h1>
+        <p class="lede">Drop a Word document. GetReferences finds every author–year citation in the text, counts how often each one is cited and shows the sentences it appears in. You can then filter by keyword and export the list.</p>
+    </section>
     </div>
 
-    <!-- Toast Notification -->
-    <div id="toast" class="toast" hidden>
-        <span id="toast-message"></span>
-    </div>
+    <main class="workspace">
 
-    <script src="script.js"></script>
+        <!-- ============ INPUT ============ -->
+        <aside class="panel input-panel" aria-label="Input">
+            <div class="tabs" role="tablist">
+                <button class="tab is-active" role="tab" aria-selected="true" data-tab="files">Files</button>
+                <button class="tab" role="tab" aria-selected="false" data-tab="paste">Paste text</button>
+            </div>
+
+            <div class="tab-panel" data-panel="files">
+                <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Add files">
+                    <svg class="drop-icon" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6"/><path d="m9.5 13.5 2.5-2.5 2.5 2.5"/></svg>
+                    <p class="drop-title">Drop .docx or .txt files</p>
+                    <p class="drop-sub">or <span class="link-like">browse</span> · several files at once is fine</p>
+                    <input type="file" id="file-input" multiple accept=".docx,.txt,.md,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+                </div>
+                <ul id="file-list" class="file-list"></ul>
+            </div>
+
+            <div class="tab-panel" data-panel="paste" hidden>
+                <textarea id="paste-input" class="paste-box" rows="9" placeholder="Paste a paragraph, a section or a whole manuscript…"></textarea>
+            </div>
+
+            <div class="options">
+                <label class="field-label" for="keyword-input">Only near a keyword <span class="optional">optional</span></label>
+                <div class="keyword-wrap">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                    <input id="keyword-input" type="text" placeholder="e.g. propagule pressure, invas*" autocomplete="off" spellcheck="false">
+                </div>
+                <p class="hint">Separate terms with commas. Use <code>*</code> as a wildcard.</p>
+
+                <div class="window-row" id="window-row" aria-disabled="true">
+                    <span class="field-label small">Look in</span>
+                    <div class="segmented" role="radiogroup" aria-label="Sentence window">
+                        <button role="radio" aria-checked="false" data-window="0">same sentence</button>
+                        <button role="radio" aria-checked="true" data-window="1" class="is-on">±1 sentence</button>
+                        <button role="radio" aria-checked="false" data-window="2">±2</button>
+                    </div>
+                </div>
+
+                <label class="check">
+                    <input type="checkbox" id="skip-refs" checked>
+                    <span>Ignore the reference list at the end</span>
+                </label>
+
+                <label class="check">
+                    <input type="checkbox" id="auto-online" checked>
+                    <span>Suggest full references from Crossref</span>
+                </label>
+                <p class="hint indent">Only author surnames, years and a few keywords are sent, never your file. References in your own list are matched offline.</p>
+            </div>
+
+            <button id="clear-btn" class="ghost-btn" hidden>Clear everything</button>
+        </aside>
+
+        <!-- ============ RESULTS ============ -->
+        <section class="panel results-panel" aria-live="polite">
+
+            <div id="empty-state" class="empty-state">
+                <div class="empty-art" aria-hidden="true">
+                    <span>(Elton, 1958)</span>
+                    <span>Pyšek et al. (2020)</span>
+                    <span>(Seebens et al., 2017; Diagne et al., 2021a, b)</span>
+                    <span>Soto &amp; Haubrock (2023)</span>
+                </div>
+                <h2>Your citations will appear here</h2>
+                <p>Add a document on the left, or try it with
+                    <button id="demo-btn" class="link-btn">a sample paragraph</button>.</p>
+            </div>
+
+            <div id="results" hidden>
+                <div class="stats">
+                    <div class="stat"><span class="stat-value" id="stat-unique">0</span><span class="stat-label">unique works</span></div>
+                    <div class="stat"><span class="stat-value" id="stat-mentions">0</span><span class="stat-label">in-text mentions</span></div>
+                    <div class="stat"><span class="stat-value" id="stat-span">–</span><span class="stat-label">year range</span></div>
+                    <div class="stat"><span class="stat-value" id="stat-docs">0</span><span class="stat-label" id="stat-docs-label">documents</span></div>
+                </div>
+
+                <div id="keyword-note" class="keyword-note" hidden></div>
+
+                <details id="checks" class="checks" hidden>
+                    <summary><span class="checks-dot" aria-hidden="true"></span><span id="checks-title"></span><span class="checks-sub">possible inconsistencies to look at before submitting</span></summary>
+                    <ul id="checks-list"></ul>
+                </details>
+
+                <figure class="histogram-wrap" id="histogram-wrap">
+                    <figcaption>Cited works by publication year</figcaption>
+                    <div id="histogram" class="histogram"></div>
+                    <div class="histogram-axis"><span id="hist-min"></span><span id="hist-max"></span></div>
+                </figure>
+
+                <div class="toolbar">
+                    <div class="filter-wrap">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h18M6 12h12M10 19h4"/></svg>
+                        <input id="filter-input" type="search" placeholder="Filter list…  (press /)" autocomplete="off">
+                    </div>
+                    <select id="sort-select" aria-label="Sort by">
+                        <option value="alpha">A → Z</option>
+                        <option value="count">Most cited</option>
+                        <option value="year">Newest first</option>
+                        <option value="year-asc">Oldest first</option>
+                        <option value="order">Order of appearance</option>
+                    </select>
+                    <button class="tool-btn lookup" id="lookup-all-btn" hidden></button>
+                    <div class="export">
+                        <button class="tool-btn" id="copy-btn" title="Copy list to clipboard">
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy
+                        </button>
+                        <button class="tool-btn" id="txt-btn" title="Download as plain text">TXT</button>
+                        <button class="tool-btn" id="csv-btn" title="Download as CSV with counts and contexts">CSV</button>
+                    </div>
+                </div>
+
+                <p id="online-status" class="online-status" hidden></p>
+                <p class="list-hint">Click a citation to see the sentences where it is cited.</p>
+                <ol id="ref-list" class="ref-list"></ol>
+                <p id="no-match" class="no-match" hidden>No citations match this filter.</p>
+            </div>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <p>Recognises author–year styles (APA, Harvard and most ecology journals), including <i>et al.</i>, two or more authors, organisations, accented names and <i>2021a, b</i>. Numbered styles like [12] are not supported.</p>
+        <p class="footer-links">
+            Made by <a href="https://github.com/IsmaSA" target="_blank" rel="noopener">Ismael Soto</a> ·
+            <a href="https://github.com/IsmaSA/GetReferences" target="_blank" rel="noopener">Source on GitHub</a> ·
+            <a href="https://github.com/IsmaSA/GetReferences/issues" target="_blank" rel="noopener">Report a missed citation</a> ·
+            MIT License
+        </p>
+    </footer>
+</div>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="vendor/jszip.min.js"></script>
+<script src="extractor.js"></script>
+<script src="script.js"></script>
 </body>
 </html>
