@@ -205,7 +205,86 @@
     function stripReferenceSection(paragraphs) {
         let cut = -1;
         paragraphs.forEach((p, i) => { if (RE_REF_HEADING.test(p)) cut = i; });
-        return { body: cut >= 0 ? paragraphs.slice(0, cut) : paragraphs, removed: cut >= 0 ? paragraphs.length - cut : 0 };
+        return {
+            body: cut >= 0 ? paragraphs.slice(0, cut) : paragraphs,
+            refs: cut >= 0 ? paragraphs.slice(cut + 1) : [],
+            removed: cut >= 0 ? paragraphs.length - cut : 0,
+        };
+    }
+
+    // -------------------------------------------------------------------------
+    // Reference list: parse entries and match in-text citations to them
+    // -------------------------------------------------------------------------
+    // A new entry starts after a full stop with "Surname, A." / "Surname AB" / "Surname, A.B." / "Organisation (2014)"
+    const RE_ENTRY_START = new RegExp(`(?<=[.\\]])\\s+(?=${PARTICLE}*${SURNAME},?\\s+(?:\\p{Lu}\\.|\\p{Lu}{1,3}[\\s,.(]))`, 'gu');
+    const RE_REF_YEAR = /(?<![\d])((?:1[89]|20)\d{2})([a-z]?)(?![\d])/;
+
+    /** Reference-list paragraphs → one string per entry (also splits entries that were run together in plain text). */
+    function splitReferenceEntries(paragraphs) {
+        const out = [];
+        for (const p of paragraphs) {
+            if (!p || p.length < 15) continue;
+            // split paragraphs that hold several entries, but only if every piece looks like a reference
+            let parts = p.split(RE_ENTRY_START);
+            if (parts.length > 1 && !parts.every(x => RE_REF_YEAR.test(x) && x.length >= 40)) parts = [p];
+            for (let e of parts) {
+                e = e.replace(/^\s*(?:\[\d+\]|\d+\.)\s*/, '').trim();
+                if (e.length >= 15 && RE_REF_YEAR.test(e)) out.push(e);
+            }
+        }
+        return out;
+    }
+
+    function parseReference(text, index) {
+        const ym = text.match(RE_REF_YEAR);
+        const head = ym ? text.slice(0, ym.index) : text.slice(0, 120);
+        return {
+            index, text,
+            key: foldKey(text.slice(0, 80)),
+            headKey: foldKey(head),
+            year: ym ? parseInt(ym[1], 10) : null,
+            suffix: ym ? ym[2] : '',
+        };
+    }
+
+    /**
+     * Attach the matching reference-list entry to each citation.
+     * citation.ref = { status: 'found'|'ambiguous'|'missing', entries: [...] }; returns entries never cited.
+     */
+    function matchReferences(citations, refParagraphs) {
+        const entries = splitReferenceEntries(refParagraphs).map(parseReference);
+        if (!entries.length) {
+            citations.forEach(c => { c.ref = { status: 'nolist', entries: [] }; });
+            return { entries, uncited: [] };
+        }
+        const used = new Set();
+        for (const c of citations) {
+            const first = foldKey(c.firstAuthor);
+            const second = c.label.includes(' & ') ? foldKey(c.label.split(' & ')[1].replace(/,.*$/, '')) : null;
+            const sfx = (c.yearLabel.match(/^\d{4}([a-z]?)$/) || [])[1] || '';
+            let cands = entries.filter(e => e.key.startsWith(first) && (c.year ? e.year === c.year : /in\s*press|n\.\s?d/i.test(e.text.slice(0, 200))));
+            if (second) {
+                const both = cands.filter(e => e.headKey.includes(second));
+                if (both.length) cands = both;
+            }
+            if (cands.length > 1 && sfx) {
+                const s = cands.filter(e => e.suffix === sfx);
+                if (s.length) cands = s;
+            }
+            if (cands.length > 1 && c.label.includes(' et al.')) {
+                // "et al." → prefer entries with 3+ authors (two or more separators before the year)
+                const many = cands.filter(e => (e.text.slice(0, e.text.search(RE_REF_YEAR)).match(/[,;&]|\band\b/g) || []).length >= 3);
+                if (many.length) cands = many;
+            }
+            if (cands.length > 1 && !c.label.includes(' et al.') && !second) {
+                // single author → prefer entries without co-authors
+                const solo = cands.filter(e => !/(?:&|\band\b|;)/.test(e.text.slice(0, e.text.search(RE_REF_YEAR))));
+                if (solo.length) cands = solo;
+            }
+            cands.forEach(e => used.add(e.index));
+            c.ref = { status: cands.length === 1 ? 'found' : cands.length ? 'ambiguous' : 'missing', entries: cands.map(e => e.text) };
+        }
+        return { entries, uncited: entries.filter(e => !used.has(e.index)).map(e => e.text) };
     }
 
     /** "invas*, propagule pressure" → RegExp matching any term as a whole word ("*" = wildcard). */
@@ -268,5 +347,5 @@
         return { citations, stats: { documents: docs.length, sentences: totalSentences, keywordSentences, mentions, unique: citations.length } };
     }
 
-    return { analyse, extractFromSentence, splitSentences, stripReferenceSection, keywordRegex, normaliseAuthors, expandYears, foldKey };
+    return { analyse, matchReferences, splitReferenceEntries, extractFromSentence, splitSentences, stripReferenceSection, keywordRegex, normaliseAuthors, expandYears, foldKey };
 });

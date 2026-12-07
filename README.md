@@ -4,7 +4,7 @@
 
 Drop a Word document and get every author–year in-text citation in one list. Each entry shows how often it is cited and the sentences it appears in. You can filter the list by keyword and export it as TXT or CSV.
 
-Everything runs **in your browser**. Files are never uploaded, so it is safe to use on unpublished manuscripts. There is no server to wake up.
+Everything runs **in your browser**. Files are never uploaded (the optional Crossref lookup sends only an author name, year and a few keywords), so it is safe to use on unpublished manuscripts. There is no server to wake up.
 
 ## Features
 
@@ -25,6 +25,9 @@ Everything runs **in your browser**. Files are never uploaded, so it is safe to 
   Dates and labels such as `(Spring 2011)`, `(Table 2)` or `(June 2015)` are not counted as citations.
 - **Keyword filter.** Show only citations in the same sentence as one or more terms, or within ±1 or ±2 sentences. Separate terms with commas and use `*` as a wildcard (`invas*, propagule pressure`).
 - **Counts, contexts and a year histogram.** Sort A–Z, by number of citations, by year or by order of appearance. Click a citation to see where it is cited. Click a histogram bar to filter to that year.
+- **Full references.**
+  - *From your own reference list:* each in-text citation is matched to its entry in the References section, using first author, year, a/b suffix and second author. It flags works **cited but missing from the list** and works **listed but never cited**. This runs offline.
+  - *Suggestions from Crossref:* for citations without a match you can ask for a suggested full reference with a DOI, one at a time or all at once. Only the author surname, year and a few keywords from the citing sentence are sent to `api.crossref.org`, never the document. Suggestions are labelled as unverified.
 - **Consistency checks.** Flags the same first author and year written in different ways (*Smith, 2010* vs *Smith et al., 2010*) and odd suffixes (*2021* cited alongside *2021a*, a *b* without an *a*).
 - **Export** the list by copying it, as TXT, or as CSV (citation, first author, year, mentions, documents, first context).
 - Light and dark mode, works on mobile. Remembers your sort and filter settings; press `/` to jump to the list filter.
@@ -63,8 +66,7 @@ If a citation is missed or something is wrongly picked up, add the sentence as a
 ## Ideas for later
 
 - PDF input (pdf.js)
-- Cross-check the in-text citations against the reference list (cited but not listed / listed but never cited)
-- DOI lookup via Crossref
+- Export the matched full references as BibTeX/RIS
 
 ## License
 

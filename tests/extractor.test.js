@@ -82,3 +82,28 @@ test('square-bracket years and "et al.’s"', () => {
     assert.deepEqual(labels('Dick et al. [2017] proposed the FRR.'), ['Dick et al., 2017']);
     assert.deepEqual(labels('Ricciardi et al.’s (2013) framework.'), ['Ricciardi et al., 2013']);
 });
+
+test('matches citations to reference-list entries and finds uncited entries', () => {
+    const refs = [
+        'Diagne C, Leroy B, Vaissière A-C et al. (2021a) High and rising economic costs of biological invasions worldwide. Nature 592: 571–576.',
+        'Diagne C, Catford JA, Essl F, Nuñez MA, Courchamp F (2021b) What are the economic costs of biological invasions? NeoBiota 63: 25–37.',
+        'Rahel FJ, Olden JD (2008) Assessing the effects of climate change on aquatic invasive species. Conserv Biol 22: 521–533.',
+        'Smith J (2010) Never cited in the text. Journal of Things 1: 1–2.',
+    ];
+    const r = X.analyse([{ name: 'a', text: 'Costs rise (Diagne et al., 2021a, b). Climate matters (Rahel & Olden, 2008). Lags (Crooks, 2005).' }]);
+    const m = X.matchReferences(r.citations, refs);
+    const by = Object.fromEntries(r.citations.map(c => [c.label, c.ref]));
+    assert.equal(by['Diagne et al., 2021a'].status, 'found');
+    assert.match(by['Diagne et al., 2021a'].entries[0], /High and rising/);
+    assert.match(by['Diagne et al., 2021b'].entries[0], /NeoBiota/);
+    assert.equal(by['Rahel & Olden, 2008'].status, 'found');
+    assert.equal(by['Crooks, 2005'].status, 'missing');
+    assert.equal(m.uncited.length, 1);
+    assert.match(m.uncited[0], /^Smith J/);
+});
+
+test('splits APA entries that were run together in pasted text', () => {
+    const e = X.splitReferenceEntries(['Soto, I., Haubrock, P. J., & Cuthbert, R. N. (2023). Monitoring programmes are key to tracking invasions. Global Change Biology, 29, 1–12. Smith, J. (2010). A paper that nobody cites at all in this text. Journal of Things, 1, 1–2.']);
+    assert.equal(e.length, 2);
+    assert.match(e[1], /^Smith, J\./);
+});

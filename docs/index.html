@@ -22,9 +22,9 @@
             </span>
             <span class="brand-name">GetReferences</span>
         </a>
-        <span class="privacy-pill" title="Files are read by your browser and never uploaded anywhere.">
+        <span class="privacy-pill" title="Files are read by your browser and never uploaded. Only the optional Crossref lookup sends an author name, year and a few keywords.">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-            Private — nothing leaves your computer
+            Private — your files never leave your computer
         </span>
     </header>
 
@@ -131,6 +131,7 @@
                         <option value="year-asc">Oldest first</option>
                         <option value="order">Order of appearance</option>
                     </select>
+                    <button class="tool-btn lookup" id="lookup-all-btn" hidden></button>
                     <div class="export">
                         <button class="tool-btn" id="copy-btn" title="Copy list to clipboard">
                             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy
@@ -140,7 +141,7 @@
                     </div>
                 </div>
 
-                <p class="list-hint">Click a citation to see the sentences where it is cited.</p>
+                <p class="list-hint">Click a citation to see its full reference and the sentences where it is cited.</p>
                 <ol id="ref-list" class="ref-list"></ol>
                 <p id="no-match" class="no-match" hidden>No citations match this filter.</p>
             </div>

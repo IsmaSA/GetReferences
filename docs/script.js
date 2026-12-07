@@ -14,10 +14,11 @@
         kwNote: $('keyword-note'), histWrap: $('histogram-wrap'), hist: $('histogram'), histMin: $('hist-min'), histMax: $('hist-max'),
         checks: $('checks'), checksTitle: $('checks-title'), checksList: $('checks-list'),
         filter: $('filter-input'), sort: $('sort-select'), list: $('ref-list'), noMatch: $('no-match'),
+        lookupAll: $('lookup-all-btn'),
         copy: $('copy-btn'), txt: $('txt-btn'), csv: $('csv-btn'), toast: $('toast'),
     };
 
-    const state = { files: [], window: 1, result: null, visible: [] };
+    const state = { files: [], window: 1, result: null, visible: [], refs: [], uncited: [], online: new Map(), open: new Set(), copyBuf: [], batch: null };
     let nextId = 1;
 
     // =========================================================================
@@ -132,17 +133,21 @@
     function collectDocs() {
         const skip = els.skipRefs.checked;
         const docs = [];
+        state.refs = [];
         for (const f of state.files) {
             if (f.error || f.loading) continue;
-            const { body, removed } = skip ? CiteX.stripReferenceSection(f.paragraphs) : { body: f.paragraphs, removed: 0 };
-            f.removedRefs = removed;
-            docs.push({ name: f.name, text: [...body, ...f.notes].join('\n\n') });
+            const split = CiteX.stripReferenceSection(f.paragraphs);
+            f.removedRefs = skip ? split.removed : 0;
+            f.refCount = split.refs.length;
+            state.refs.push(...split.refs);
+            docs.push({ name: f.name, text: [...(skip ? split.body : f.paragraphs), ...f.notes].join('\n\n') });
         }
         const pasted = els.paste.value.trim();
         if (pasted) {
             const paras = toParagraphs(pasted);
-            const body = skip ? CiteX.stripReferenceSection(paras).body : paras;
-            docs.push({ name: 'Pasted text', text: body.join('\n\n') });
+            const split = CiteX.stripReferenceSection(paras);
+            state.refs.push(...split.refs);
+            docs.push({ name: 'Pasted text', text: (skip ? split.body : paras).join('\n\n') });
         }
         return docs;
     }
@@ -159,6 +164,10 @@
         }
         state.result = CiteX.analyse(docs, { keyword: els.keyword.value, window: state.window, maxContexts: 30 });
         state.result.docCount = docs.length;
+        const m = CiteX.matchReferences(state.result.citations, state.refs);
+        state.result.hasRefList = m.entries.length > 0;
+        state.result.refEntries = m.entries.length;
+        state.uncited = m.uncited;
         els.empty.hidden = true;
         els.results.hidden = false;
         renderSummary();
@@ -183,7 +192,7 @@
             else {
                 meta = `${fmtSize(f.size)} · ${f.paragraphs.length} paragraphs`;
                 if (f.notes.length) meta += ` · ${f.notes.length} notes`;
-                if (els.skipRefs.checked && f.removedRefs) meta += ' · reference list skipped';
+                if (f.refCount) meta += ` · reference list found (${f.refCount} entries)`;
             }
             const badge = f.error ? 'err' : f.ext === 'docx' ? '' : 'txt';
             return `<li class="file-item">
@@ -249,6 +258,11 @@
                 }
             }
         }
+        if (state.result.hasRefList) {
+            const missing = citations.filter(c => c.ref.status === 'missing');
+            if (missing.length) issues.unshift({ author: '', html: `<b>${missing.length} cited but not in the reference list:</b> ${missing.slice(0, 12).map(c => esc(c.label)).join('; ')}${missing.length > 12 ? '; …' : ''}` });
+            if (state.uncited.length && !els.keyword.value.trim()) issues.unshift({ author: '', html: `<b>${state.uncited.length} in the reference list but never cited:</b> ${state.uncited.slice(0, 8).map(t => esc(t.length > 70 ? t.slice(0, 70) + '…' : t)).join('<br>')}${state.uncited.length > 8 ? '<br>…' : ''}` });
+        }
         return issues;
     }
 
@@ -257,7 +271,7 @@
         els.checks.hidden = !issues.length;
         if (!issues.length) return;
         els.checksTitle.textContent = `${issues.length} thing${issues.length > 1 ? 's' : ''} to check`;
-        els.checksList.innerHTML = issues.slice(0, 40).map(i => `<li><span>${i.html}</span><button data-show="${esc(i.author)}">Show</button></li>`).join('');
+        els.checksList.innerHTML = issues.slice(0, 40).map(i => `<li><span>${i.html}</span>${i.author ? `<button data-show="${esc(i.author)}">Show</button>` : ''}</li>`).join('');
     }
 
     function renderHistogram(citations) {
@@ -312,10 +326,132 @@
         return out + esc(text.slice(pos));
     }
 
+    // ---------------- Full references ----------------
+    const cb = text => { state.copyBuf.push(text); return state.copyBuf.length - 1; };
+    const copyIcon = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+
+    function refBadge(c) {
+        if (!state.result.hasRefList) {
+            const o = state.online.get(c.key);
+            return o && o.items && o.items.length ? '<span class="rbadge web" title="Crossref suggestion available">DOI</span>' : '<span></span>';
+        }
+        if (c.ref.status === 'found') return '<span class="rbadge ok" title="Found in your reference list">✓</span>';
+        if (c.ref.status === 'ambiguous') return `<span class="rbadge amb" title="${c.ref.entries.length} possible matches in your reference list">?</span>`;
+        return '<span class="rbadge miss" title="Not found in your reference list">!</span>';
+    }
+
+    function refBlock(c, i) {
+        let html = '';
+        const r = c.ref;
+        if (r.status === 'found' || r.status === 'ambiguous') {
+            html += `<div class="fullref ok"><span class="fr-tag">${r.status === 'found' ? 'In your reference list' : `${r.entries.length} possible matches in your reference list`}</span>`;
+            html += r.entries.map(e => `<div class="fr-item"><p>${esc(e)}</p><button class="mini" data-cb="${cb(e)}" title="Copy">${copyIcon}Copy</button></div>`).join('');
+            html += '</div>';
+            return html;
+        }
+        const o = state.online.get(c.key);
+        const tag = r.status === 'missing' ? '<span class="fr-tag warn">Not in your reference list</span>' : '';
+        if (!o) {
+            return `<div class="fullref">${tag}<div class="fr-actions"><button class="mini primary" data-lookup="${i}">Suggest full reference from Crossref</button>
+                <span class="fr-note">Sends only “${esc(c.firstAuthor)}”, the year and a few keywords. Not your file.</span></div></div>`;
+        }
+        if (o.status === 'loading') return `<div class="fullref">${tag}<p class="fr-note"><span class="spin"></span> Searching Crossref…</p></div>`;
+        if (o.status === 'error') return `<div class="fullref">${tag}<p class="fr-note">Couldn’t reach Crossref${o.message ? ` (${esc(o.message)})` : ''}. <button class="link-btn" data-lookup="${i}">Try again</button></p></div>`;
+        if (!o.items.length) return `<div class="fullref">${tag}<p class="fr-note">No confident match on Crossref for ${esc(c.firstAuthor)} (${esc(c.yearLabel)}). It may be a book, report or grey literature.</p></div>`;
+        return `<div class="fullref web">${tag}<span class="fr-tag">Suggested by Crossref: check before using</span>` +
+            o.items.map(it => `<div class="fr-item"><p>${esc(it.text)} <a href="https://doi.org/${encodeURI(it.doi)}" target="_blank" rel="noopener">doi.org/${esc(it.doi)}</a></p>
+                <button class="mini" data-cb="${cb(it.text + ' https://doi.org/' + it.doi)}" title="Copy">${copyIcon}Copy</button></div>`).join('') + '</div>';
+    }
+
+    // ---------------- Crossref lookup ----------------
+    const STOPWORDS = new Set('about above after again against among because before being below between both could during each either further hence however other their there these those through under until where whether which while within without would should might shown found showed studies study species results using based across often while'.split(' '));
+
+    function keywordsFor(c) {
+        const s = (c.contexts[0]?.sentence || '').replace(/\([^()]*\)/g, ' ');
+        const words = s.toLowerCase().match(/\p{L}{5,}/gu) || [];
+        return [...new Set(words.filter(w => !STOPWORDS.has(w) && !CiteX.foldKey(c.firstAuthor).startsWith(CiteX.foldKey(w))))].slice(0, 6).join(' ');
+    }
+
+    const initials = g => (g || '').split(/[\s-]+/).filter(Boolean).map(p => p[0].toUpperCase() + '.').join(' ');
+
+    function formatCrossref(it) {
+        const authors = (it.author || []).map(a => a.family ? `${a.family}, ${initials(a.given)}`.trim().replace(/,$/, '') : a.name).filter(Boolean);
+        let au = authors.length > 20 ? authors.slice(0, 19).join(', ') + ', … ' + authors[authors.length - 1]
+            : authors.length > 1 ? authors.slice(0, -1).join(', ') + ', & ' + authors[authors.length - 1] : (authors[0] || 'Anonymous');
+        const year = it.issued?.['date-parts']?.[0]?.[0] || 'n.d.';
+        const title = (it.title?.[0] || '').replace(/\s+/g, ' ').replace(/<[^>]+>/g, '');
+        const journal = it['container-title']?.[0];
+        let tail = journal ? ` ${journal}` : '';
+        if (it.volume) tail += `, ${it.volume}${it.issue ? `(${it.issue})` : ''}`;
+        if (it.page) tail += `, ${it.page.replace('-', '–')}`;
+        return `${au} (${year}). ${title}.${tail ? tail + '.' : ''}`.replace(/\.\./g, '.');
+    }
+
+    async function lookup(c) {
+        state.online.set(c.key, { status: 'loading' });
+        renderList();
+        const y = c.year;
+        const params = new URLSearchParams({ 'query.author': c.firstAuthor, rows: '12', select: 'DOI,title,author,issued,container-title,volume,issue,page,type' });
+        const kw = keywordsFor(c);
+        if (kw) params.set('query.bibliographic', kw);
+        if (y) params.set('filter', `from-pub-date:${y - 1},until-pub-date:${y + 1}`);
+        try {
+            const res = await fetch(`https://api.crossref.org/works?${params}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const items = (await res.json()).message.items || [];
+            const first = CiteX.foldKey(c.firstAuthor);
+            const second = c.label.includes(' & ') ? CiteX.foldKey(c.label.split(' & ')[1].replace(/,.*$/, '')) : null;
+            const scored = items.map(it => {
+                const fams = (it.author || []).map(a => CiteX.foldKey(a.family || a.name || ''));
+                const iy = it.issued?.['date-parts']?.[0]?.[0];
+                let score = 0;
+                if (fams[0] === first) score += 4; else if (fams.includes(first)) score += 1; else return null;
+                if (iy === y) score += 2; else if (y && Math.abs(iy - y) === 1) score += 1;
+                if (second && fams[1] === second) score += 2;
+                if (c.label.includes(' et al.') && fams.length >= 3) score += 1;
+                if (!c.label.includes(' et al.') && !second && fams.length === 1) score += 1;
+                return { score, doi: it.DOI, text: formatCrossref(it) };
+            }).filter(x => x && x.score >= 5).sort((a, b) => b.score - a.score).slice(0, 3);
+            state.online.set(c.key, { status: 'done', items: scored });
+        } catch (e) {
+            state.online.set(c.key, { status: 'error', message: e.message === 'Failed to fetch' ? 'blocked or offline' : e.message });
+        }
+        renderList();
+    }
+
+    const needsLookup = c => (c.ref.status === 'missing' || c.ref.status === 'nolist') && !(state.online.get(c.key)?.status === 'done');
+
+    function updateLookupButton() {
+        if (!state.result) return;
+        const n = state.result.citations.filter(needsLookup).length;
+        els.lookupAll.hidden = n === 0 && !state.batch;
+        els.lookupAll.textContent = state.batch ? `Stop (${state.batch.done}/${state.batch.total})` : `Find ${n} on Crossref`;
+        els.lookupAll.title = state.result.hasRefList ? 'Suggest full references for citations missing from your reference list' : 'Suggest full references for all citations from Crossref';
+    }
+
+    async function lookupAll() {
+        if (state.batch) { state.batch.stop = true; return; }
+        const todo = state.visible.filter(needsLookup).slice(0, 150);
+        state.batch = { done: 0, total: todo.length, stop: false };
+        for (const c of todo) {
+            if (state.batch.stop) break;
+            await lookup(c);
+            state.batch.done++;
+            updateLookupButton();
+            if (state.online.get(c.key)?.status === 'error') break;
+            await new Promise(r => setTimeout(r, 120));
+        }
+        state.batch = null;
+        updateLookupButton();
+        toast('Crossref lookup finished');
+    }
+
     function renderList() {
         const q = CiteX.foldKey(els.filter.value);
         const list = sorted(state.result.citations).filter(c => !q || c.key.includes(q) || CiteX.foldKey(c.files.join(' ')).includes(q));
         state.visible = list;
+        state.copyBuf = [];
+        updateLookupButton();
         els.noMatch.hidden = list.length > 0 || !state.result.citations.length;
         if (!state.result.citations.length) {
             els.list.innerHTML = `<li class="no-match">No author–year citations found${els.keyword.value.trim() ? ' near this keyword' : ''}.</li>`;
@@ -332,16 +468,18 @@
             const citeRe = new RegExp(`${reEsc(c.firstAuthor)}[^;]{0,90}?${reEsc(y4)}[a-z]?`, 'gu');
             const ctx = c.contexts.map(x => `<p class="ctx">${multiFile ? `<span class="ctx-file">${esc(x.file)}</span>` : ''}${highlight(x.sentence, [{ re: citeRe, cls: 'cite' }, { re: kwRe, cls: 'kw' }])}</p>`).join('');
             const more = c.count > c.contexts.length ? `<p class="ctx-more">+ ${c.count - c.contexts.length} more mention${c.count - c.contexts.length > 1 ? 's' : ''}</p>` : '';
-            return `<li class="ref" data-i="${i}" style="animation-delay:${Math.min(i, 20) * 12}ms">
-                <div class="ref-row" role="button" tabindex="0" aria-expanded="false">
+            const open = state.open.has(c.key);
+            return `<li class="ref ${open ? 'open' : ''}" data-i="${i}" data-key="${esc(c.key)}" style="animation-delay:${Math.min(i, 20) * 12}ms">
+                <div class="ref-row" role="button" tabindex="0" aria-expanded="${open}">
                     <span class="ref-num">${i + 1}</span>
                     <span class="ref-label">${esc(authors)}<span class="yr">, ${esc(year)}</span></span>
                     <span class="ref-actions"><button class="icon-btn" data-copy="${i}" title="Copy">
                         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span>
+                    ${refBadge(c)}
                     <span class="count ${c.count >= hot ? 'hot' : ''}" title="Cited ${c.count}× in the text">${c.count}×</span>
                     <span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span>
                 </div>
-                <div class="contexts">${ctx}${more}</div>
+                <div class="contexts">${refBlock(c, i)}<p class="ctx-head">Cited in</p>${ctx}${more}</div>
             </li>`;
         }).join('');
     }
@@ -361,8 +499,15 @@
 
     function toCsv() {
         const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-        const rows = [['citation', 'first_author', 'year', 'mentions', 'documents', 'first_context']];
-        state.visible.forEach(c => rows.push([c.label, c.firstAuthor, c.yearLabel, c.count, c.files.join('; '), c.contexts[0]?.sentence]));
+        const rows = [['citation', 'first_author', 'year', 'mentions', 'documents', 'reference_status', 'full_reference', 'doi', 'first_context']];
+        state.visible.forEach(c => {
+            const o = state.online.get(c.key);
+            const web = o?.status === 'done' && o.items[0];
+            const status = c.ref.status === 'found' ? 'in reference list' : c.ref.status === 'ambiguous' ? 'several matches in list'
+                : web ? 'Crossref suggestion (unverified)' : c.ref.status === 'missing' ? 'missing from reference list' : '';
+            const full = c.ref.entries.length ? c.ref.entries.join(' || ') : web ? web.text : '';
+            rows.push([c.label, c.firstAuthor, c.yearLabel, c.count, c.files.join('; '), status, full, web ? web.doi : '', c.contexts[0]?.sentence]);
+        });
         return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
     }
 
@@ -418,12 +563,18 @@
     els.sort.addEventListener('change', () => state.result && renderList());
 
     els.list.addEventListener('click', e => {
+        const lk = e.target.closest('[data-lookup]');
+        if (lk) { e.stopPropagation(); lookup(state.visible[+lk.dataset.lookup]); return; }
+        const cbb = e.target.closest('[data-cb]');
+        if (cbb) { e.stopPropagation(); copyText(state.copyBuf[+cbb.dataset.cb], 'Reference copied'); return; }
+        if (e.target.closest('.contexts')) return;
         const cp = e.target.closest('[data-copy]');
         if (cp) { e.stopPropagation(); copyText(state.visible[+cp.dataset.copy].label, 'Citation copied'); return; }
         const row = e.target.closest('.ref-row');
         if (!row) return;
         const li = row.parentElement;
         li.classList.toggle('open');
+        if (li.classList.contains('open')) state.open.add(li.dataset.key); else state.open.delete(li.dataset.key);
         row.setAttribute('aria-expanded', li.classList.contains('open'));
     });
     els.list.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('ref-row')) { e.preventDefault(); e.target.click(); } });
@@ -446,6 +597,7 @@
         if (e.key === '/' && !e.target.closest('input, textarea, select') && state.result) { e.preventDefault(); els.filter.focus(); }
     });
 
+    els.lookupAll.addEventListener('click', lookupAll);
     els.copy.addEventListener('click', () => copyText(plainList(), `Copied ${state.visible.length} citations`));
     els.txt.addEventListener('click', () => download(`references_${stamp()}.txt`, plainList(), 'text/plain;charset=utf-8'));
     els.csv.addEventListener('click', () => download(`references_${stamp()}.csv`, toCsv(), 'text/csv;charset=utf-8'));
